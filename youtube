@@ -136,3 +136,9 @@ async function upload(video, name) {
     }
   }
 })();
+sudo apt install ffmpeg streamlink python3 python3-pip -y
+pip install yt-dlp
+git clone https://github.com/ggerganov/whisper.cpp
+cd whisper.cpp && make
+bash models/download-ggml-model.sh ggml-small.en
+npm install googleapis
