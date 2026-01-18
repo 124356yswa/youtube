@@ -1,0 +1,138 @@
+/**
+ * AUTO YOUTUBE SHORTS BOT
+ * Streamers: Kai Cenat (Twitch), IShowSpeed (YouTube)
+ * Node.js ONLY, один канал, з проксі для США
+ */
+
+import fs from "fs";
+import { execSync } from "child_process";
+import { google } from "googleapis";
+
+// ================= CONFIG =================
+
+// Встав свої CLIENT_ID та CLIENT_SECRET з Google Cloud
+const CLIENT_ID = "PASTE_CLIENT_ID";
+const CLIENT_SECRET = "PASTE_CLIENT_SECRET";
+const REDIRECT_URI = "http://localhost";
+
+// Американський проксі
+const PROXY = "http://USER:PASS@us-proxy:PORT";
+
+const STREAMERS = [
+  { name: "Kai Cenat", type: "twitch", id: "kaicenat" },
+  { name: "IShowSpeed", type: "youtube", url: "https://www.youtube.com/@IShowSpeed/live" }
+];
+
+const MAX_SHORTS = 3;
+
+// ================= YOUTUBE OAUTH =================
+const oauth2Client = new google.auth.OAuth2(
+  CLIENT_ID,
+  CLIENT_SECRET,
+  REDIRECT_URI
+);
+
+// OAuth токен для каналу (створюється один раз через авторизацію)
+oauth2Client.setCredentials(
+  JSON.parse(fs.readFileSync("token.json"))
+);
+
+const youtube = google.youtube({ version: "v3", auth: oauth2Client });
+
+// ================= DOWNLOAD =================
+function download(streamer) {
+  const file = streamer.name.replace(" ", "_") + ".mp4";
+  try {
+    if (streamer.type === "twitch") {
+      execSync(streamlink --http-proxy ${PROXY} twitch.tv/${streamer.id} best -o ${file}, { stdio: "inherit" });
+    } else {
+      execSync(yt-dlp --proxy ${PROXY} ${streamer.url} -o ${file}, { stdio: "inherit" });
+    }
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+// ================= TRANSCRIBE =================
+function transcribe(video) {
+  // Конвертація аудіо
+  execSync(ffmpeg -i ${video} -ar 16000 -ac 1 audio.wav -y);
+  // Розпізнавання через whisper.cpp
+  execSync(
+./whisper.cpp/main \
+-m whisper.cpp/models/ggml-small.en.bin \
+-f audio.wav \
+--output-json
+);
+  return JSON.parse(fs.readFileSync("audio.wav.json"));
+}
+
+// ================= HIGHLIGHTS =================
+function highlights(data) {
+  const words = ["bro","nah","ayo","wtf","crazy","chat","oh my god","no way"];
+  return data.segments.filter(s =>
+    words.some(w => s.text.toLowerCase().includes(w)) || s.text.includes("!")
+  );
+}
+
+// ================= CUT =================
+function cut(video, seg, i) {
+  if (!fs.existsSync("shorts")) fs.mkdirSync("shorts");
+  const out = shorts/short_${i}.mp4;
+  execSync(
+ffmpeg -ss ${seg.start} -t 55 -i ${video} \
+-vf "scale=1080:1920:force_original_aspect_ratio=decrease,crop=1080:1920" \
+${out}
+);
+  return out;
+}
+
+// ================= SUBTITLES =================
+function subs(video, text) {
+  const srt = video.replace(".mp4", ".srt");
+  fs.writeFileSync(srt, 1
+00:00:00,000 --> 00:00:55,000
+${text.toUpperCase()}
+);
+  const out = video.replace(".mp4", "_final.mp4");
+  execSync(ffmpeg -i ${video} -vf subtitles=${srt} ${out});
+  return out;
+}
+
+// ================= UPLOAD =================
+async function upload(video, name) {
+  await youtube.videos.insert({
+    part: "snippet,status",
+    requestBody: {
+      snippet: {
+        title: ${name} WENT CRAZY 😱,
+        description: "Craziest moment from stream 🔥 #shorts #USA",
+        tags: ["shorts", "twitch", "gaming", "USA"],
+        defaultLanguage: "en",
+        defaultAudioLanguage: "en"
+      },
+      status: { privacyStatus: "public" }
+    },
+    media: { body: fs.createReadStream(video) }
+  });
+  console.log("UPLOADED:", video);
+}
+
+// ================= MAIN =================
+(async () => {
+  for (const s of STREAMERS) {
+    console.log("Processing:", s.name);
+    const v = download(s);
+    if (!v) continue;
+
+    const t = transcribe(v);
+    const h = highlights(t);
+
+    for (let i = 0; i < Math.min(MAX_SHORTS, h.length); i++) {
+      const c = cut(v, h[i], i);
+      const f = subs(c, h[i].text);
+      await upload(f, s.name);
+    }
+  }
+})();
